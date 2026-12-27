@@ -1,179 +1,92 @@
 # Theòs Lyrics
 
-A lightweight, cinematic lyrics overlay for Linux and Windows. Theòs Lyrics follows your music player, fetches synchronized lyrics, and displays them in an elegant floating window with a smooth karaoke-style highlight.
+A desktop lyrics overlay and fullscreen music player that syncs with whatever you're listening to.
 
+## Screenshots
+
+### Fullscreen
 <p align="center">
-  <strong>Python · GTK3 · Tkinter · MPRIS · Windows GSMTC · LRCLIB</strong>
+  <img src="assets/fullscreen-lyrics.png" width="100%">
 </p>
 
-## 📸 Screenshots
-
+### Compact overlay
 <p align="center">
-  <img src="assets/Screenshot1.png" alt="Theòs Lyrics displaying synchronized lyrics over a desktop wallpaper" width="100%">
+  <img src="assets/overlay-1.png" width="49%">
+  <img src="assets/overlay-2.png" width="49%">
 </p>
 
-<p align="center">
-  <em>Theòs Lyrics — cinematic floating lyrics overlay.</em>
-</p>
+## Features
 
-<p align="center">
-  <img src="assets/Screenshot2.png" alt="Theòs Lyrics displaying another synchronized lyric" width="100%">
-</p>
+- Automatically detects the currently playing track.
+- Fetches synchronized lyrics from LRCLIB.
+- Floating lyrics overlay.
+- Fullscreen player with artwork and synchronized lyrics.
+- Animated lyric transitions and highlighting.
+- Album artwork and track information.
+- Playback controls.
+- System tray integration.
 
-<p align="center">
-  <em>Another moment in the karaoke experience.</em>
-</p>
+## Platforms
 
-## ✨ Features
-
-- **Synchronized lyrics** — retrieves timestamped lyrics from [LRCLIB](https://lrclib.net/).
-- **Karaoke-style highlighting** — a smooth, left-to-right letter reveal follows playback.
-- **Cinematic overlay** — translucent dark background, subtle blue accents, and centered typography.
-- **Five-line display** — keeps the current lyric in focus while showing surrounding lines.
-- **Smooth transitions** — subtle fading and vertical movement between lyric lines.
-- **Automatic track detection** — follows the currently active media session.
-- **Playback synchronization** — responds to playback position, pause, and track changes.
-- **System tray integration** — conveniently show, hide, and exit the application.
-- **Outside-click dismissal** — clicking outside the overlay hides it.
-- **Lightweight** — built with native platform technologies rather than Electron.
-
-> **About karaoke timing:** LRCLIB supplies line-level timestamps. Theòs interpolates between consecutive lines to estimate the highlight progression. The animation is letter-by-letter, but it is not based on individually timed words.
-
-## 🖥️ Platform compatibility
-
-Theòs Lyrics currently has two platform-specific implementations.
-
-| Platform | Implementation | Status |
+| | Linux | Windows |
 |---|---|---|
-| Linux | GTK3, MPRIS, D-Bus, X11 | Supported |
-| Windows 10 | Tkinter, Windows GSMTC | Supported |
+| Interface | GTK3 | Tkinter |
+| Media integration | MPRIS / D-Bus | Windows GSMTC |
+| Status | Available | Available |
 
-### Linux
+**Linux:** Currently requires an X11 session.
 
-- Designed for GTK3-based Linux distributions.
-- Uses MPRIS through D-Bus to detect media playback.
-- Outside-click detection uses X11.
-- Wayland is not currently supported by the Linux implementation.
-- Developed and tested on Linux Mint XFCE.
+## Installation
 
-### Windows
+### Arch Linux
 
-- Uses Windows Global System Media Transport Controls (GSMTC) to detect media sessions.
-- Uses Tkinter and Pillow for the floating lyrics overlay.
-- Uses a system tray icon for application controls.
-- Supports playback state and track-change detection through Windows media sessions.
-- Developed and tested on Windows 10 with Python 3.12.
+```bash
+sudo pacman -S --needed python python-gobject python-dbus python-xlib python-requests gtk3
+```
 
-Media player compatibility depends on whether the player exposes a compatible media session.
+### Ubuntu / Debian
 
-## 📦 Requirements
+```bash
+sudo apt install python3 python3-gi python3-dbus python3-requests python3-xlib gir1.2-gtk-3.0
+```
 
-### Linux
-
-- Python 3
-- GTK 3
-- PyGObject
-- D-Bus and `dbus-python`
-- Python Requests
-- Python Xlib
-- An active D-Bus session
-- X11 desktop session
-- Internet access for LRCLIB
-
-### Windows
-
-- Windows 10
-- Python 3.12
-- Python Launcher (`py`)
-- Internet access for LRCLIB
-
-The Windows installer automatically installs the required Python dependencies.
-
-## 🚀 Installation
-
-### Linux Mint / Ubuntu
-
-Clone the repository:
+### Run on Linux
 
 ```bash
 git clone https://github.com/tonicforest/theos-lyrics.git
 cd theos-lyrics
-```
-
-Run the installer:
-
-```bash
-chmod +x install.sh
-./install.sh
-```
-
-The installer installs the required system packages and creates an application-menu entry.
-
-Launch **Theòs Lyrics** from your application menu.
-
-#### Manual launch
-
-```bash
 python3 main.py
 ```
 
-### Windows 10
+### Windows
 
-Clone the repository:
+Requires Python 3.12.
 
 ```powershell
 git clone https://github.com/tonicforest/theos-lyrics.git
 cd theos-lyrics
-```
-
-Run the Windows installer:
-
-```powershell
 .\install_windows.bat
-```
-
-The installer creates a Python virtual environment and installs the required dependencies.
-
-Once installation is complete, launch the application:
-
-```powershell
 .\start_windows.bat
 ```
 
-Theòs Lyrics runs in the system tray.
+## Dependencies
 
-Use the tray icon to show or hide the lyrics overlay, or exit the application.
+**Linux**
+- Python
+- GTK3 and PyGObject
+- Cairo and Pango
+- D-Bus
+- Python Xlib
+- Requests
 
-## 🎵 How it works
+**Windows**
+- Python
+- Tkinter
+- Pillow
+- PyWinRT
+- Pystray
 
-### Linux
-
-1. Theòs monitors active media players through the MPRIS D-Bus interface.
-2. When the track changes, it retrieves the title, artist, album, and artwork metadata.
-3. It requests synchronized lyrics from LRCLIB.
-4. The overlay tracks playback position and animates the active lyric.
-5. The panel icon lets you show or hide the overlay.
-
-### Windows
-
-1. Theòs connects to Windows Global System Media Transport Controls.
-2. It detects the active media session and retrieves track metadata.
-3. It requests synchronized lyrics from LRCLIB.
-4. The overlay follows playback position and responds to pause and track changes.
-5. The system tray icon provides application controls.
-
-## ⚙️ Performance
-
-Theòs is designed to stay lightweight:
-
-- Player state is polled periodically.
-- Lyrics are fetched when the track changes, not continuously.
-- The overlay animation runs only when needed.
-- Outside-click monitoring runs while the overlay is visible.
-
-Actual resource usage depends on the operating system, desktop environment, and media player.
-
-## 🛠️ Project structure
+## Project structure
 
 ```text
 theos-lyrics/
@@ -181,53 +94,31 @@ theos-lyrics/
 ├── player.py
 ├── lyrics.py
 ├── overlay.py
+├── fullscreen.py
 ├── outside_click.py
 ├── panel_icon.py
-│
 ├── main_windows.py
 ├── platforms/
 │   └── windows/
-│       ├── player.py
-│       ├── overlay.py
-│       ├── tray.py
-│       └── outside_click.py
-│
+├── assets/
+│   ├── fullscreen-lyrics.png
+│   ├── overlay-1.png
+│   └── overlay-2.png
+├── requirements.txt
 ├── install.sh
 ├── start-theos.sh
 ├── install_windows.bat
 ├── start_windows.bat
-├── requirements.txt
-├── assets/
-└── README.md
+└── LICENSE
 ```
 
-## 🗺️ Roadmap
+## Notes
 
-- [ ] Improve compatibility across Linux desktop environments.
-- [ ] Add more overlay customization options.
-- [ ] Improve lyric synchronization accuracy.
-- [ ] Add configuration for overlay position and appearance.
-- [ ] Explore Wayland-compatible outside-click handling.
-- [ ] Further improve Windows compatibility and customization.
+- Lyrics are fetched from [LRCLIB](https://lrclib.net/).
+- Highlighting is based on lyric timestamps, not individual word timings.
+- Linux outside-click detection currently uses X11.
+- Lyrics and online artwork require an internet connection.
 
-## 🤝 Contributing
+## License
 
-Contributions, suggestions, and bug reports are welcome!
-
-When reporting an issue, please include:
-
-- Your operating system and version.
-- Your desktop environment (Linux).
-- Whether you're using X11 or Wayland (Linux).
-- Your media player.
-- Relevant terminal output or error messages.
-
-## 📄 License
-
-Theòs Lyrics is released under the [MIT License](LICENSE).
-
----
-
-<p align="center">
-  Made with care for music.
-</p>
+[MIT License](LICENSE)

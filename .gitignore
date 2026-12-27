@@ -34,3 +34,4 @@ Thumbs.db
 
 # Local cache
 .cache/
+*.before-redesign
