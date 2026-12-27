@@ -1,5 +1,5 @@
-
 import time
+import cairo
 
 from outside_click import OutsideClickMonitor
 
@@ -20,13 +20,11 @@ class LyricsOverlay:
         self.lyrics = []
         self.position = 0.0
 
-        # Playback interpolation
         self.anchor_position = 0.0
         self.anchor_time = time.monotonic()
         self.playing = False
         self.tick_active = False
 
-        # Line transitions
         self.current_index = -1
         self.transition_from = -1
         self.transition_to = -1
@@ -76,6 +74,7 @@ class LyricsOverlay:
         self.canvas.connect("draw", self._draw)
         self.window.add(self.canvas)
         self.window.connect("delete-event", self._close)
+
         self.outside_monitor = OutsideClickMonitor(
             self.window,
             self.hide
@@ -159,7 +158,6 @@ class LyricsOverlay:
     def set_position(self, position):
         position = float(position)
 
-        # Player sends -1 when paused.
         if position < 0:
             self.playing = False
             self.position = max(0.0, self.position)
@@ -191,8 +189,6 @@ class LyricsOverlay:
         now = time.monotonic()
 
         if self.playing:
-            # Estimate current playback position between
-            # the player's 700 ms position updates.
             self.position = (
                 self.anchor_position
                 + now - self.anchor_time
@@ -251,10 +247,9 @@ class LyricsOverlay:
         self._start_tick()
 
     # --------------------------------------------------
-    # Continuous letter-level karaoke gradient
+    # Karaoke progress
     # --------------------------------------------------
 
-    
     def _word_progress(self, index):
         if index < 0 or index >= len(self.lyrics):
             return 0.0
@@ -267,28 +262,17 @@ class LyricsOverlay:
             end = start + 4.0
 
         duration = max(0.5, end - start)
-
         elapsed = max(0.0, self.position - start)
-
-        # Start the sweep slightly earlier and let it finish
-        # slightly before the next line.
         progress = elapsed / duration
 
         return max(0.0, min(1.0, progress))
 
-
-    
     def _draw_karaoke_line(self, cr, text, y, progress, opacity):
-        """
-        Draw muted text, then reveal a white copy from
-        left to right using a smoothly moving clipping boundary.
-        """
-
         layout = PangoCairo.create_layout(cr)
 
         font = Pango.FontDescription()
-        font.set_family("Sans")
-        font.set_absolute_size(19 * Pango.SCALE)
+        font.set_family("Inter")
+        font.set_absolute_size(20 * Pango.SCALE)
         font.set_weight(Pango.Weight.BOLD)
 
         layout.set_font_description(font)
@@ -300,21 +284,16 @@ class LyricsOverlay:
 
         progress = max(0.0, min(1.0, progress))
 
-        # Draw the complete line in muted grey-blue.
         cr.move_to(x, y)
-        cr.set_source_rgba(
-            0.65, 0.72, 0.86, 1.0
-        )
+        cr.set_source_rgba(0.55, 0.63, 0.77, 1.0)
         PangoCairo.show_layout(cr, layout)
 
         if progress <= 0:
             return
 
-        # Draw the white copy only up to the moving boundary.
         reveal_width = text_width * progress
 
         cr.save()
-
         cr.rectangle(
             x,
             y - 3,
@@ -324,13 +303,9 @@ class LyricsOverlay:
         cr.clip()
 
         cr.move_to(x, y)
-        cr.set_source_rgba(
-            0.96, 0.98, 1.0, 1.0
-        )
+        cr.set_source_rgba(0.97, 0.98, 1.0, 1.0)
         PangoCairo.show_layout(cr, layout)
-
         cr.restore()
-
 
     # --------------------------------------------------
     # Line transition animation
@@ -347,10 +322,8 @@ class LyricsOverlay:
             elapsed / self.transition_duration
         )
 
-        # Ease-out cubic.
         return 1.0 - (1.0 - progress) ** 3
 
-    
     @staticmethod
     def _row_opacity(row):
         if row == 0:
@@ -363,7 +336,6 @@ class LyricsOverlay:
             return 0.42
 
         return 0.0
-
 
     # --------------------------------------------------
     # Drawing helpers
@@ -398,7 +370,7 @@ class LyricsOverlay:
         layout = PangoCairo.create_layout(cr)
 
         font = Pango.FontDescription()
-        font.set_family("Sans")
+        font.set_family("Inter")
         font.set_absolute_size(size * Pango.SCALE)
         font.set_weight(
             Pango.Weight.BOLD if bold else Pango.Weight.NORMAL
@@ -417,6 +389,119 @@ class LyricsOverlay:
         cr.move_to(40, y)
         PangoCairo.show_layout(cr, layout)
 
+    def _draw_radial_glow(
+        self, cr, x, y, radius,
+        color, strength
+    ):
+        glow = cairo.RadialGradient(
+            x, y, 0,
+            x, y, radius
+        )
+
+        glow.add_color_stop_rgba(
+            0.0,
+            color[0], color[1], color[2], strength
+        )
+        glow.add_color_stop_rgba(
+            0.38,
+            color[0], color[1], color[2], strength * 0.42
+        )
+        glow.add_color_stop_rgba(
+            1.0,
+            color[0], color[1], color[2], 0.0
+        )
+
+        cr.set_source(glow)
+        cr.paint()
+
+    def _draw_background(self, cr, width, height):
+        # Clip all lighting to the rounded panel.
+        self._rounded_rectangle(
+            cr, 0, 0, width, height, 22
+        )
+        cr.clip()
+
+        # Deep base.
+        cr.set_source_rgba(
+            0.025, 0.030, 0.050, 0.985
+        )
+        cr.paint()
+
+        # Broad ambient blue light in the upper-left.
+        self._draw_radial_glow(
+            cr,
+            width * 0.18,
+            -height * 0.30,
+            width * 0.62,
+            (0.16, 0.28, 0.55),
+            0.34
+        )
+
+        # Violet light from the opposite side.
+        self._draw_radial_glow(
+            cr,
+            width * 0.92,
+            height * 0.42,
+            width * 0.48,
+            (0.29, 0.17, 0.43),
+            0.22
+        )
+
+        # Soft blue illumination behind the lyric area.
+        self._draw_radial_glow(
+            cr,
+            width * 0.50,
+            height * 0.55,
+            width * 0.34,
+            (0.13, 0.24, 0.43),
+            0.24
+        )
+
+        # Gentle darkening towards the bottom.
+        shade = cairo.LinearGradient(
+            0, height * 0.48,
+            0, height
+        )
+        shade.add_color_stop_rgba(
+            0.0, 0.005, 0.008, 0.018, 0.0
+        )
+        shade.add_color_stop_rgba(
+            1.0, 0.005, 0.008, 0.018, 0.48
+        )
+        cr.set_source(shade)
+        cr.paint()
+
+        # Fine edge illumination.
+        self._rounded_rectangle(
+            cr, 0.5, 0.5, width - 1, height - 1, 22
+        )
+
+        edge = cairo.LinearGradient(
+            0, 0, width, height
+        )
+        edge.add_color_stop_rgba(
+            0.0, 0.48, 0.62, 0.90, 0.34
+        )
+        edge.add_color_stop_rgba(
+            0.42, 0.34, 0.43, 0.63, 0.12
+        )
+        edge.add_color_stop_rgba(
+            1.0, 0.53, 0.39, 0.72, 0.25
+        )
+
+        cr.set_source(edge)
+        cr.set_line_width(1)
+        cr.stroke()
+
+        # Subtle upper inner highlight.
+        cr.set_source_rgba(
+            0.82, 0.88, 1.0, 0.055
+        )
+        cr.set_line_width(1)
+        cr.move_to(24, 1.5)
+        cr.line_to(width - 24, 1.5)
+        cr.stroke()
+
     # --------------------------------------------------
     # Main drawing function
     # --------------------------------------------------
@@ -431,21 +516,7 @@ class LyricsOverlay:
         cr.paint()
         cr.restore()
 
-        # Uniform dark background.
-        self._rounded_rectangle(
-            cr, 0, 0, width, height, 22
-        )
-
-        cr.set_source_rgba(
-            0.035, 0.045, 0.075, 0.88
-        )
-        cr.fill_preserve()
-
-        cr.set_source_rgba(
-            0.35, 0.48, 0.72, 0.18
-        )
-        cr.set_line_width(1)
-        cr.stroke()
+        self._draw_background(cr, width, height)
 
         # Metadata.
         metadata = self.title
@@ -458,14 +529,14 @@ class LyricsOverlay:
             metadata,
             24,
             12,
-            (0.70, 0.76, 0.88, 0.80)
+            (0.73, 0.78, 0.89, 0.82)
         )
 
-        # Top blue accent.
+        # Restrained top accent.
         cr.set_source_rgba(
-            0.30, 0.62, 1.0, 0.85
+            0.48, 0.65, 0.88, 0.55
         )
-        cr.rectangle(width / 2 - 18, 53, 36, 2)
+        cr.rectangle(width / 2 - 14, 53, 28, 1.5)
         cr.fill()
 
         if not self.lyrics:
@@ -474,7 +545,7 @@ class LyricsOverlay:
                 "Waiting for synchronized lyrics...",
                 120,
                 17,
-                (0.82, 0.85, 0.92, 0.65)
+                (0.75, 0.79, 0.87, 0.65)
             )
             return False
 
@@ -484,7 +555,7 @@ class LyricsOverlay:
                 "♪",
                 125,
                 24,
-                (0.45, 0.68, 1.0, 0.80)
+                (0.57, 0.69, 0.88, 0.80)
             )
             return False
 
@@ -554,19 +625,18 @@ class LyricsOverlay:
                     lyric,
                     y,
                     15,
-                    (0.69, 0.75, 0.87, 1.0)
+                    (0.66, 0.72, 0.83, 1.0)
                 )
 
             cr.pop_group_to_source()
             cr.paint_with_alpha(opacity)
             cr.restore()
 
-        # Bottom blue accent.
+        # Minimal bottom accent.
         cr.set_source_rgba(
-            0.30, 0.62, 1.0, 0.65
+            0.43, 0.59, 0.81, 0.38
         )
-        cr.rectangle(width / 2 - 10, 245, 20, 2)
+        cr.rectangle(width / 2 - 7, 245, 14, 1)
         cr.fill()
 
         return False
-
