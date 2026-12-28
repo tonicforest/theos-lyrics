@@ -2,11 +2,13 @@ import os
 import time
 import math
 import unicodedata
+import colorsys
 
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("PangoCairo", "1.0")
 
 from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Pango, PangoCairo
 
@@ -35,10 +37,11 @@ class FullscreenPlayer:
         self.transition_from = -1
         self.transition_to = -1
         self.transition_started = 0.0
-        self.transition_duration = 0.32
+        self.transition_duration = 0.48
         self.transitioning = False
 
-        self.accent = (0.45, 0.75, 0.60)
+        self.accent = (0.55, 0.72, 0.58)
+        self.accent_hex = "#8cb892"
 
         self.window = Gtk.Window(title="Theòs")
         self.window.set_decorated(False)
@@ -254,67 +257,79 @@ class FullscreenPlayer:
         return button
 
     def _apply_css(self):
-        css = """
-        .control-button {
+        accent = self.accent_hex
+        ar, ag, ab = self.accent
+        accent_mid = f"rgba({round(ar * 255)}, {round(ag * 255)}, {round(ab * 255)}, 0.62)"
+        accent_end = f"rgba({round(ar * 255)}, {round(ag * 255)}, {round(ab * 255)}, 0.82)"
+        css = f"""
+        .control-button {{
             background: transparent;
             border: 1px solid transparent;
             border-radius: 20px;
             padding: 7px;
             color: #eeeeee;
-        }
+        }}
 
-        .control-button:hover {
+        .control-button:hover {{
             background: rgba(255,255,255,0.13);
             border-color: rgba(255,255,255,0.12);
-        }
+        }}
 
-        .control-button:disabled {
+        .control-button:disabled {{
             opacity: 0.35;
-        }
+        }}
 
-        .playback-bar {
+        .playback-bar {{
             background: rgba(22,22,25,0.94);
             border: 1px solid rgba(255,255,255,0.15);
             border-radius: 17px;
             padding: 9px 13px;
-        }
+        }}
 
-        .play-main {
+        .play-main {{
             background: #f5f5f5;
             border-radius: 24px;
             padding: 8px;
-        }
+        }}
 
-        .play-main image {
+        .play-main image {{
             color: #111111;
-        }
+        }}
 
-        .play-main:hover {
+        .play-main:hover {{
             background: #dcdcdc;
-        }
+        }}
 
-        .track-title {
+        .track-title {{
             color: #ffffff;
             font-size: 9pt;
             font-weight: bold;
-        }
+        }}
 
-        .track-artist, .time {
+        .track-artist, .time {{
             color: rgba(255,255,255,0.57);
             font-size: 8pt;
-        }
+        }}
 
-        .progress trough {
+        .progress trough {{
             min-height: 4px;
             background: rgba(255,255,255,0.22);
             border-radius: 5px;
-        }
+        }}
 
-        .progress progress {
+        .progress progress {{
             min-height: 4px;
-            background: #eeeeee;
+            background-color: rgba(12,12,14,0.72);
+            background-image: linear-gradient(
+                to right,
+                rgba(7,7,9,0.88),
+                rgba(25,25,28,0.78) 28%,
+                {accent_mid} 72%,
+                {accent_end}
+            );
+            border: 1px solid rgba(255,255,255,0.10);
             border-radius: 5px;
-        }
+        }}
         """
         self.css.load_from_data(css.encode("utf-8"))
 
@@ -347,6 +362,52 @@ class FullscreenPlayer:
         self.canvas.queue_draw()
         self._update_progress()
 
+    @staticmethod
+    def _extract_accent(pixbuf):
+        """Pick a restrained accent from saturated mid-tone cover pixels."""
+        pixels = pixbuf.get_pixels()
+        channels = pixbuf.get_n_channels()
+        stride = pixbuf.get_rowstride()
+        image_width = pixbuf.get_width()
+        image_height = pixbuf.get_height()
+
+        best_rgb = (0.55, 0.72, 0.58)
+        best_score = -1.0
+        step_x = max(1, image_width // 48)
+        step_y = max(1, image_height // 48)
+
+        for y in range(step_y // 2, image_height, step_y):
+            row = y * stride
+            for x in range(step_x // 2, image_width, step_x):
+                offset = row + x * channels
+                r, g, b = (pixels[offset + i] / 255.0 for i in range(3))
+                h, saturation, value = colorsys.rgb_to_hsv(r, g, b)
+                luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+                if value < 0.22 or value > 0.94 or saturation < 0.24:
+                    continue
+
+                score = saturation * (1.0 - abs(luminance - 0.56))
+                if score > best_score:
+                    best_score = score
+                    # Keep the artwork's hue, but make the accent softer
+                    # and bright enough to remain legible on the dark UI.
+                    best_rgb = colorsys.hsv_to_rgb(
+                        h,
+                        min(0.48, max(0.28, saturation * 0.62)),
+                        0.86
+                    )
+
+        return tuple(best_rgb)
+
+    def _set_accent(self, rgb):
+        self.accent = tuple(max(0.0, min(1.0, c)) for c in rgb)
+        self.accent_hex = "#%02x%02x%02x" % tuple(
+            round(channel * 255) for channel in self.accent
+        )
+        self._apply_css()
+        self.canvas.queue_draw()
+
     def set_artwork(self, path):
         if not path or not os.path.isfile(path):
             return
@@ -355,6 +416,7 @@ class FullscreenPlayer:
             pixbuf = GdkPixbuf.Pixbuf.new_from_file(path)
             self.artwork = pixbuf
             self.artwork_path = path
+            self._set_accent(self._extract_accent(pixbuf))
 
             mini = pixbuf.scale_simple(
                 42,
@@ -516,7 +578,9 @@ class FullscreenPlayer:
             elapsed / self.transition_duration
         )
 
-        return 1.0 - (1.0 - progress) ** 3
+        # Smoothstep easing avoids the slightly abrupt start/stop of a
+        # simple linear slide while keeping the transition responsive.
+        return progress * progress * (3.0 - 2.0 * progress)
 
     @staticmethod
     def _row_opacity(row):
@@ -525,11 +589,11 @@ class FullscreenPlayer:
         if distance == 0:
             return 1.0
         if distance == 1:
-            return 0.68
+            return 0.76
         if distance == 2:
-            return 0.42
+            return 0.52
         if distance == 3:
-            return 0.22
+            return 0.30
 
         return 0.0
 
@@ -619,7 +683,8 @@ class FullscreenPlayer:
         progress,
         color_muted,
         color_active,
-        family="Noto Sans"
+        family="Noto Sans",
+        max_width=None
     ):
         layout = self._make_layout(
             cr,
@@ -629,14 +694,20 @@ class FullscreenPlayer:
             family=family
         )
 
+        if max_width:
+            layout.set_width(int(max_width * Pango.SCALE))
+            layout.set_alignment(Pango.Alignment.CENTER)
+            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+
         width, height = layout.get_pixel_size()
-        x = center_x - width / 2
+        layout_width = max_width if max_width else width
+        x = center_x - layout_width / 2
 
         cr.move_to(x, y)
         cr.set_source_rgba(*color_muted)
         PangoCairo.show_layout(cr, layout)
 
-        reveal_width = width * max(
+        reveal_width = layout_width * max(
             0.0,
             min(1.0, progress)
         )
@@ -660,7 +731,11 @@ class FullscreenPlayer:
     # --------------------------------------------------
 
     def _draw_artwork(self, cr, width, height):
-        split = width * 0.50
+        # Extend the cover beneath the lyric column. The fade is painted
+        # over the image itself, so there is no exposed hard image edge.
+        artwork_width = width * 0.84
+        fade_start = width * 0.30
+        fade_end = width * 0.86
 
         cr.set_source_rgb(0, 0, 0)
         cr.paint()
@@ -670,18 +745,18 @@ class FullscreenPlayer:
             image_height = self.artwork.get_height()
 
             scale = max(
-                split / image_width,
+                artwork_width / image_width,
                 height / image_height
             )
 
             scaled_width = image_width * scale
             scaled_height = image_height * scale
 
-            x = (split - scaled_width) / 2
+            x = (artwork_width - scaled_width) / 2
             y = (height - scaled_height) / 2
 
             cr.save()
-            cr.rectangle(0, 0, split + 5, height)
+            cr.rectangle(0, 0, artwork_width, height)
             cr.clip()
 
             cr.translate(x, y)
@@ -697,33 +772,31 @@ class FullscreenPlayer:
 
         else:
             cr.set_source_rgb(0.10, 0.10, 0.10)
-            cr.rectangle(0, 0, split, height)
+            cr.rectangle(0, 0, artwork_width, height)
             cr.fill()
 
-        # The gradient overlaps the artwork and fades into
-        # the black lyric area. There is only one artwork image.
-        gradient = __import__("cairo").LinearGradient(
-            width * 0.34,
+        # Long, smooth fade: retain the cover on the left, progressively
+        # darken it behind the lyrics, and reach solid black past the text.
+        cairo = __import__("cairo")
+        gradient = cairo.LinearGradient(
+            fade_start,
             0,
-            width * 0.55,
+            fade_end,
             0
         )
 
-        gradient.add_color_stop_rgba(
-            0.0, 0.0, 0.0, 0.0, 0.0
-        )
-        gradient.add_color_stop_rgba(
-            0.42, 0.0, 0.0, 0.0, 0.35
-        )
-        gradient.add_color_stop_rgba(
-            1.0, 0.0, 0.0, 0.0, 1.0
-        )
+        gradient.add_color_stop_rgba(0.00, 0.0, 0.0, 0.0, 0.00)
+        gradient.add_color_stop_rgba(0.20, 0.0, 0.0, 0.0, 0.08)
+        gradient.add_color_stop_rgba(0.42, 0.0, 0.0, 0.0, 0.28)
+        gradient.add_color_stop_rgba(0.64, 0.0, 0.0, 0.0, 0.62)
+        gradient.add_color_stop_rgba(0.84, 0.0, 0.0, 0.0, 0.90)
+        gradient.add_color_stop_rgba(1.00, 0.0, 0.0, 0.0, 1.00)
 
         cr.set_source(gradient)
         cr.rectangle(
-            width * 0.34,
+            fade_start,
             0,
-            width * 0.21,
+            fade_end - fade_start,
             height
         )
         cr.fill()
@@ -822,7 +895,8 @@ class FullscreenPlayer:
                         self._word_progress(i),
                         (0.58, 0.58, 0.58, 1.0),
                         (1.0, 1.0, 1.0, 1.0),
-                        family=main_family
+                        family=main_family,
+                        max_width=max_text_width
                     )
                 else:
                     self._draw_centered_text(
@@ -861,7 +935,8 @@ class FullscreenPlayer:
                         main_size,
                         self._word_progress(i),
                         (0.56, 0.56, 0.56, 1.0),
-                        (1.0, 1.0, 1.0, 1.0)
+                        (1.0, 1.0, 1.0, 1.0),
+                        max_width=max_text_width
                     )
                 else:
                     self._draw_centered_text(
