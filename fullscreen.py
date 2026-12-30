@@ -37,8 +37,13 @@ class FullscreenPlayer:
         self.transition_from = -1
         self.transition_to = -1
         self.transition_started = 0.0
-        self.transition_duration = 0.48
+        self.transition_duration = 0.28
         self.transitioning = False
+        self.lyric_intro_started = 0.0
+        self.lyric_intro_duration = 0.58
+        self.previous_track_lyrics = []
+        self.track_exit_started = 0.0
+        self.track_exit_duration = 0.32
 
         self.accent = (0.55, 0.72, 0.58)
         self.accent_hex = "#8cb892"
@@ -351,6 +356,10 @@ class FullscreenPlayer:
         self.position = 0.0
         self.anchor_position = 0.0
         self.anchor_time = time.monotonic()
+        # Keep the outgoing lyric stack briefly so a track change does not
+        # make the previous song disappear in a single frame.
+        self.previous_track_lyrics = list(self.lyrics)
+        self.track_exit_started = time.monotonic()
         self.current_index = -1
         self.transition_from = -1
         self.transition_to = -1
@@ -361,6 +370,8 @@ class FullscreenPlayer:
 
         self.canvas.queue_draw()
         self._update_progress()
+        if self.previous_track_lyrics:
+            self._start_tick()
 
     @staticmethod
     def _extract_accent(pixbuf):
@@ -475,6 +486,7 @@ class FullscreenPlayer:
         self.current_index = self._find_current_index(
             self.position
         )
+        self.lyric_intro_started = time.monotonic()
         self.transition_from = self.current_index
         self.transition_to = self.current_index
         self.transitioning = False
@@ -522,7 +534,7 @@ class FullscreenPlayer:
     def _start_tick(self):
         if not self.tick_active:
             self.tick_active = True
-            GLib.timeout_add(33, self._tick)
+            GLib.timeout_add(40, self._tick)
 
     def _tick(self):
         now = time.monotonic()
@@ -546,8 +558,17 @@ class FullscreenPlayer:
 
         self.canvas.queue_draw()
 
-        if self.playing or self.transitioning:
+        track_fading = bool(
+            self.previous_track_lyrics
+            and self.track_exit_started
+            and now - self.track_exit_started < self.track_exit_duration
+        )
+        if self.playing or self.transitioning or track_fading:
             return True
+
+        if self.previous_track_lyrics:
+            self.previous_track_lyrics = []
+            self.track_exit_started = 0.0
 
         self.tick_active = False
         return False
@@ -584,16 +605,17 @@ class FullscreenPlayer:
 
     @staticmethod
     def _row_opacity(row):
+        """Give nearby lines a smooth, readable depth hierarchy."""
         distance = abs(row)
 
         if distance == 0:
             return 1.0
         if distance == 1:
-            return 0.76
+            return 0.80
         if distance == 2:
-            return 0.52
+            return 0.57
         if distance == 3:
-            return 0.30
+            return 0.34
 
         return 0.0
 
@@ -819,6 +841,31 @@ class FullscreenPlayer:
             return
 
         if self.current_index < 0:
+            if self.previous_track_lyrics and self.track_exit_started:
+                elapsed = time.monotonic() - self.track_exit_started
+                fade = max(0.0, 1.0 - elapsed / self.track_exit_duration)
+                old_lines = self.previous_track_lyrics
+                old_index = min(
+                    range(len(old_lines)),
+                    key=lambda i: abs(old_lines[i][0] - self.position)
+                ) if old_lines else -1
+                if old_index >= 0:
+                    center_x = width * 0.75
+                    center_y = height * 0.49
+                    spacing = min(91, height * 0.119)
+                    max_text_width = width * 0.43
+                    for row in range(-3, 4):
+                        index = old_index + row
+                        if 0 <= index < len(old_lines):
+                            y = center_y + row * spacing + (1.0 - fade) * 8.0
+                            self._draw_centered_text(
+                                cr, old_lines[index][1], center_x, y,
+                                28 if row == 0 else 23,
+                                (0.70, 0.70, 0.70, fade),
+                                bold=True, max_width=max_text_width
+                            )
+                return
+
             self._draw_centered_text(
                 cr,
                 "♪",
@@ -830,7 +877,6 @@ class FullscreenPlayer:
             return
 
         progress = self._animation_progress()
-
         old_index = self.transition_from
         new_index = self.transition_to
 
@@ -838,133 +884,91 @@ class FullscreenPlayer:
             old_index = new_index = self.current_index
 
         visible = set()
-
-        for i in range(old_index - 3, old_index + 4):
-            visible.add(i)
-
-        for i in range(new_index - 3, new_index + 4):
-            visible.add(i)
+        for index in range(old_index - 3, old_index + 4):
+            visible.add(index)
+        for index in range(new_index - 3, new_index + 4):
+            visible.add(index)
 
         center_x = width * 0.75
         center_y = height * 0.49
         spacing = min(91, height * 0.119)
-
         max_text_width = width * 0.43
 
-        for i in sorted(visible):
-            if i < 0 or i >= len(self.lyrics):
+        # Keep transitions lightweight: render each lyric row once per frame.
+        # The compact player uses a short crossfade, so fullscreen follows suit.
+        def draw_line(main_text, roman_text, lyric_index, y, active_style, alpha):
+            if alpha <= 0.005:
+                return
+
+            if self._is_devanagari(main_text):
+                main_size = 34 if active_style else 29
+                family = "Noto Sans Devanagari"
+            else:
+                main_size = 28 if active_style else 23
+                family = "Noto Sans"
+
+            if active_style:
+                self._draw_karaoke_text(
+                    cr, main_text, center_x, y, main_size,
+                    self._word_progress(lyric_index),
+                    (0.58, 0.58, 0.58, alpha),
+                    (1.0, 1.0, 1.0, alpha),
+                    family=family,
+                    max_width=max_text_width
+                )
+            else:
+                self._draw_centered_text(
+                    cr, main_text, center_x, y, main_size,
+                    (0.70, 0.70, 0.70, alpha),
+                    bold=True,
+                    family=family,
+                    max_width=max_text_width
+                )
+
+            if roman_text:
+                offset = 43 if self._is_devanagari(main_text) else 37
+                self._draw_centered_text(
+                    cr, roman_text, center_x, y + offset, 14,
+                    (0.67, 0.67, 0.67, alpha * 0.90),
+                    italic=True,
+                    max_width=max_text_width
+                )
+
+        for index in sorted(visible):
+            if index < 0 or index >= len(self.lyrics):
                 continue
 
-            old_row = i - old_index
-            new_row = i - new_index
-
+            old_row = index - old_index
+            new_row = index - new_index
             old_opacity = self._row_opacity(old_row)
             new_opacity = self._row_opacity(new_row)
+            row_opacity = old_opacity * (1.0 - progress) + new_opacity * progress
 
-            opacity = (
-                old_opacity * (1 - progress)
-                + new_opacity * progress
-            )
-
-            if opacity < 0.015:
+            if row_opacity < 0.015:
                 continue
 
             old_y = center_y + old_row * spacing
             new_y = center_y + new_row * spacing
-            y = old_y * (1 - progress) + new_y * progress
+            y = old_y * (1.0 - progress) + new_y * progress
 
-            main_text = self.lyrics[i][1]
-            roman_text = self.lyrics[i][2]
+            # A single render per row avoids drawing both active and inactive
+            # text into Cairo groups on every animation frame.
+            active_strength = (
+                (1.0 - progress if index == old_index else 0.0)
+                + (progress if index == new_index else 0.0)
+            ) if self.transitioning else (
+                1.0 if index == self.current_index else 0.0
+            )
 
-            active = i == self.current_index
+            active = active_strength >= 0.5
+            y -= 3.0 * active_strength
 
-            cr.save()
-            cr.push_group()
-
-            if self._is_devanagari(main_text):
-                main_size = 34 if active else 29
-                main_family = "Noto Sans Devanagari"
-
-                if active:
-                    self._draw_karaoke_text(
-                        cr,
-                        main_text,
-                        center_x,
-                        y,
-                        main_size,
-                        self._word_progress(i),
-                        (0.58, 0.58, 0.58, 1.0),
-                        (1.0, 1.0, 1.0, 1.0),
-                        family=main_family,
-                        max_width=max_text_width
-                    )
-                else:
-                    self._draw_centered_text(
-                        cr,
-                        main_text,
-                        center_x,
-                        y,
-                        main_size,
-                        (0.70, 0.70, 0.70, 1.0),
-                        bold=True,
-                        family=main_family,
-                        max_width=max_text_width
-                    )
-
-                if roman_text:
-                    self._draw_centered_text(
-                        cr,
-                        roman_text,
-                        center_x,
-                        y + 43,
-                        14,
-                        (0.67, 0.67, 0.67, 0.90),
-                        italic=True,
-                        max_width=max_text_width
-                    )
-
-            else:
-                main_size = 28 if active else 23
-
-                if active:
-                    self._draw_karaoke_text(
-                        cr,
-                        main_text,
-                        center_x,
-                        y,
-                        main_size,
-                        self._word_progress(i),
-                        (0.56, 0.56, 0.56, 1.0),
-                        (1.0, 1.0, 1.0, 1.0),
-                        max_width=max_text_width
-                    )
-                else:
-                    self._draw_centered_text(
-                        cr,
-                        main_text,
-                        center_x,
-                        y,
-                        main_size,
-                        (0.70, 0.70, 0.70, 1.0),
-                        bold=True,
-                        max_width=max_text_width
-                    )
-
-                if roman_text:
-                    self._draw_centered_text(
-                        cr,
-                        roman_text,
-                        center_x,
-                        y + 37,
-                        14,
-                        (0.67, 0.67, 0.67, 0.90),
-                        italic=True,
-                        max_width=max_text_width
-                    )
-
-            cr.pop_group_to_source()
-            cr.paint_with_alpha(opacity)
-            cr.restore()
+            main_text = self.lyrics[index][1]
+            roman_text = self.lyrics[index][2]
+            draw_line(
+                main_text, roman_text, index, y, active,
+                row_opacity
+            )
 
     # --------------------------------------------------
     # Main draw
